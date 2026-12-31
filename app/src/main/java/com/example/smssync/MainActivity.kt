@@ -1,52 +1,31 @@
 ﻿package com.example.smssync
 
 import android.Manifest
-import android.content.ContentResolver
+import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.provider.Telephony
 import android.telephony.SmsManager
-import android.widget.Toast
-import androidx.activity.ComponentActivity
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.compose.setContent
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Send
-import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import android.text.Editable
+import android.text.TextUtils
+import android.text.TextWatcher
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.*
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.concurrent.thread
 
 data class SmsItem(
     val id: Long,
@@ -55,501 +34,464 @@ data class SmsItem(
     val date: Long
 )
 
-private val BgDark = Color(0xFF0E1117)
-private val SurfaceCard = Color(0xFF171C26)
-private val SurfaceElevated = Color(0xFF1F2735)
-private val GoldAccent = Color(0xFFB79A05)
-private val GoldSoft = Color(0xFF87782A)
-private val TextPrimary = Color(0xFFF3F5F8)
-private val TextMuted = Color(0xFF9AA4B2)
+class MainActivity : Activity() {
 
-class MainActivity : ComponentActivity() {
+    private val bgDark = Color.parseColor("#0E1117")
+    private val surfaceCard = Color.parseColor("#171C26")
+    private val surfaceElevated = Color.parseColor("#1F2735")
+    private val goldAccent = Color.parseColor("#B79A05")
+    private val goldSoft = Color.parseColor("#87782A")
+    private val textPrimary = Color.parseColor("#F3F5F8")
+    private val textMuted = Color.parseColor("#9AA4B2")
+    private val dangerColor = Color.parseColor("#E57373")
+
+    private val permRequestCode = 1001
+    private var allMessages = listOf<SmsItem>()
+    private var filteredMessages = listOf<SmsItem>()
+    private val selectedIds = mutableSetOf<Long>()
+
+    private lateinit var statusText: TextView
+    private lateinit var badgeText: TextView
+    private lateinit var selectAllBtn: Button
+    private lateinit var sendBtn: Button
+    private lateinit var searchInput: EditText
+    private lateinit var progressBar: ProgressBar
+    private lateinit var listView: ListView
+    private lateinit var emptyView: TextView
+    private lateinit var bottomBar: LinearLayout
+    private lateinit var selectedCountText: TextView
+    private lateinit var adapter: BaseAdapter
+    private val dateFmt = SimpleDateFormat("MM/dd HH:mm", Locale.getDefault())
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent {
-            MaterialTheme(
-                colorScheme = darkColorScheme(
-                    primary = GoldAccent,
-                    secondary = GoldSoft,
-                    background = BgDark,
-                    surface = SurfaceCard,
-                    onPrimary = Color(0xFF141103),
-                    onBackground = TextPrimary,
-                    onSurface = TextPrimary
-                )
-            ) {
-                PulseSyncSmsScreen()
-            }
-        }
-    }
-}
+        window.statusBarColor = surfaceCard
+        window.navigationBarColor = bgDark
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun PulseSyncSmsScreen() {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-
-    var hasReadSms by remember { mutableStateOf(checkPermission(context, Manifest.permission.READ_SMS)) }
-    var hasSendSms by remember { mutableStateOf(checkPermission(context, Manifest.permission.SEND_SMS)) }
-    var messages by remember { mutableStateOf<List<SmsItem>>(emptyList()) }
-    var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
-    var searchQuery by remember { mutableStateOf("") }
-    var targetNumber by remember { mutableStateOf("") }
-    var isLoading by remember { mutableStateOf(false) }
-    var statusMessage by remember { mutableStateOf("آماده برای بارگذاری پیامک‌ها") }
-    var showSendDialog by remember { mutableStateOf(false) }
-
-    val permissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) { result ->
-        hasReadSms = result[Manifest.permission.READ_SMS] == true || checkPermission(context, Manifest.permission.READ_SMS)
-        hasSendSms = result[Manifest.permission.SEND_SMS] == true || checkPermission(context, Manifest.permission.SEND_SMS)
-        if (hasReadSms) {
-            scope.launch {
-                isLoading = true
-                val res = loadInboxMessages(context.contentResolver)
-                messages = res.first
-                statusMessage = res.second
-                isLoading = false
-            }
-        } else {
-            statusMessage = "دسترسی READ_SMS داده نشد. از تنظیمات برنامه مجوز پیامک را فعال کنید."
-        }
-    }
-
-    fun requestPermissionsAndLoad() {
-        val perms = buildList {
-            add(Manifest.permission.READ_SMS)
-            add(Manifest.permission.RECEIVE_SMS)
-            add(Manifest.permission.SEND_SMS)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                add(Manifest.permission.POST_NOTIFICATIONS)
-            }
-        }.toTypedArray()
-        permissionLauncher.launch(perms)
-    }
-
-    LaunchedEffect(Unit) {
-        hasReadSms = checkPermission(context, Manifest.permission.READ_SMS)
-        hasSendSms = checkPermission(context, Manifest.permission.SEND_SMS)
-        if (hasReadSms) {
-            isLoading = true
-            val res = loadInboxMessages(context.contentResolver)
-            messages = res.first
-            statusMessage = res.second
-            isLoading = false
-        } else {
-            requestPermissionsAndLoad()
-        }
-    }
-
-    val filteredMessages = remember(messages, searchQuery) {
-        if (searchQuery.isBlank()) messages
-        else messages.filter {
-            it.address.contains(searchQuery, ignoreCase = true) ||
-                it.body.contains(searchQuery, ignoreCase = true)
-        }
-    }
-
-    Scaffold(
-        containerColor = BgDark,
-        topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = SurfaceCard,
-                    titleContentColor = TextPrimary
-                ),
-                title = {
-                    Column {
-                        Text(
-                            text = "PulseSync",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = statusMessage,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = TextMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                },
-                actions = {
-                    IconButton(onClick = {
-                        scope.launch {
-                            hasReadSms = checkPermission(context, Manifest.permission.READ_SMS)
-                            if (!hasReadSms) {
-                                requestPermissionsAndLoad()
-                                return@launch
-                            }
-                            isLoading = true
-                            val res = loadInboxMessages(context.contentResolver)
-                            messages = res.first
-                            statusMessage = res.second
-                            isLoading = false
-                        }
-                    }) {
-                        Icon(Icons.Outlined.Refresh, contentDescription = "نوسازی", tint = GoldAccent)
-                    }
-                    IconButton(onClick = {
-                        val intent = Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                            data = Uri.fromParts("package", context.packageName, null)
-                        }
-                        context.startActivity(intent)
-                    }) {
-                        Icon(Icons.Outlined.Settings, contentDescription = "تنظیمات", tint = TextMuted)
-                    }
-                }
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(bgDark)
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
             )
-        },
-        bottomBar = {
-            AnimatedVisibility(visible = selectedIds.isNotEmpty()) {
-                Surface(
-                    color = SurfaceElevated,
-                    tonalElevation = 8.dp,
-                    border = BorderStroke(1.dp, GoldSoft.copy(alpha = 0.45f))
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column {
-                            Text(
-                                text = " پیامک انتخاب شده",
-                                fontWeight = FontWeight.SemiBold,
-                                color = TextPrimary
-                            )
-                            Text(
-                                text = if (hasSendSms) "آماده ارسال" else "نیاز به مجوز SEND_SMS",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = GoldAccent
-                            )
-                        }
-                        Button(
-                            onClick = { showSendDialog = true },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = GoldAccent,
-                                contentColor = Color(0xFF141103)
-                            ),
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Icon(Icons.Outlined.Send, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("ارسال انتخاب‌شده‌ها", fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-            }
         }
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .padding(horizontal = 14.dp)
-        ) {
-            Spacer(Modifier.height(10.dp))
 
-            // نوار خلاصه وضعیت و انتخاب همه
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = SurfaceCard,
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.07f))
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(
-                            Brush.horizontalGradient(
-                                listOf(GoldSoft.copy(alpha = 0.22f), SurfaceCard)
-                            )
-                        )
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Outlined.CheckCircle,
-                            contentDescription = null,
-                            tint = if (hasReadSms) GoldAccent else Color(0xFFE57373),
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = if (hasReadSms) "READ_SMS فعال ()" else "READ_SMS غیرفعال",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
+        val topBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(surfaceCard)
+            setPadding(dp(16), dp(14), dp(12), dp(14))
+        }
 
-                    if (filteredMessages.isNotEmpty()) {
-                        val allSelected = filteredMessages.all { it.id in selectedIds }
-                        TextButton(onClick = {
-                            selectedIds = if (allSelected) emptySet()
-                            else selectedIds + filteredMessages.map { it.id }
-                        }) {
-                            Text(
-                                text = if (allSelected) "لغو انتخاب" else "انتخاب همه",
-                                color = GoldAccent,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                    }
-                }
-            }
+        val titleBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
 
-            Spacer(Modifier.height(10.dp))
+        titleBox.addView(TextView(this).apply {
+            text = "PulseSync"
+            setTextColor(textPrimary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f)
+            typeface = Typeface.DEFAULT_BOLD
+        })
+        statusText = TextView(this).apply {
+            text = "آماده برای بارگذاری پیامک‌ها"
+            setTextColor(textMuted)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        titleBox.addView(statusText)
 
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                shape = RoundedCornerShape(14.dp),
-                placeholder = { Text("جستجو در فرستنده یا متن پیامک...", color = TextMuted) },
-                leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, tint = TextMuted) }
+        topBar.addView(titleBox)
+        topBar.addView(makeIconButton("↻", goldAccent) {
+            if (hasReadSms()) loadInbox() else requestSmsPermissions()
+        })
+        topBar.addView(makeIconButton("⚙", textMuted) {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.fromParts("package", packageName, null)
+            })
+        })
+        root.addView(topBar)
+
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(12), dp(14), 0)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
             )
+        }
 
-            Spacer(Modifier.height(10.dp))
-
-            when {
-                isLoading -> {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = GoldAccent)
-                    }
-                }
-                !hasReadSms -> {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp),
-                        color = SurfaceCard,
-                        border = BorderStroke(1.dp, GoldSoft.copy(alpha = 0.4f))
-                    ) {
-                        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text("مجوز خواندن پیامک فعال نیست", fontWeight = FontWeight.Bold)
-                            Text(
-                                "برای نمایش صندوق پیامک‌ها و تیک زدن آن‌ها، مجوز READ_SMS را بدهید.",
-                                color = TextMuted,
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                            Button(
-                                onClick = { requestPermissionsAndLoad() },
-                                colors = ButtonDefaults.buttonColors(containerColor = GoldAccent, contentColor = Color.Black)
-                            ) {
-                                Text("درخواست مجوز")
-                            }
-                        }
-                    }
-                }
-                filteredMessages.isEmpty() -> {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text(statusMessage, color = TextMuted)
-                    }
-                }
-                else -> {
-                    LazyColumn(
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        contentPadding = PaddingValues(bottom = 90.dp)
-                    ) {
-                        items(filteredMessages, key = { it.id }) { item ->
-                            val checked = item.id in selectedIds
-                            SmsRowCard(
-                                item = item,
-                                checked = checked,
-                                onToggle = {
-                                    selectedIds = if (checked) selectedIds - item.id else selectedIds + item.id
-                                }
-                            )
-                        }
-                    }
-                }
+        val statusCard = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = roundedDrawable(surfaceCard, 14f, goldSoft, 1)
+            setPadding(dp(14), dp(10), dp(10), dp(10))
+        }
+        badgeText = TextView(this).apply {
+            text = "بررسی مجوز..."
+            setTextColor(textPrimary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            typeface = Typeface.DEFAULT_BOLD
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        selectAllBtn = Button(this).apply {
+            text = "انتخاب همه"
+            isAllCaps = false
+            setTextColor(goldAccent)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            background = roundedDrawable(Color.TRANSPARENT, 10f)
+            setOnClickListener {
+                val allSelected = filteredMessages.isNotEmpty() && filteredMessages.all { it.id in selectedIds }
+                if (allSelected) selectedIds.clear() else filteredMessages.forEach { selectedIds.add(it.id) }
+                updateSelectionUi()
+                adapter.notifyDataSetChanged()
             }
         }
-    }
+        statusCard.addView(badgeText)
+        statusCard.addView(selectAllBtn)
+        content.addView(statusCard)
 
-    if (showSendDialog) {
-        AlertDialog(
-            onDismissRequest = { showSendDialog = false },
-            containerColor = SurfaceElevated,
-            title = { Text("ارسال پیامک‌های انتخاب‌شده", fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(" پیامک انتخاب شده است. شماره مقصد را وارد کنید:", color = TextMuted)
-                    OutlinedTextField(
-                        value = targetNumber,
-                        onValueChange = { targetNumber = it },
-                        singleLine = true,
-                        label = { Text("شماره مقصد") }
+        searchInput = EditText(this).apply {
+            hint = "جستجو در فرستنده یا متن پیامک..."
+            setHintTextColor(textMuted)
+            setTextColor(textPrimary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            isSingleLine = true
+            background = roundedDrawable(surfaceCard, 12f, Color.parseColor("#2A3242"), 1)
+            setPadding(dp(14), dp(11), dp(14), dp(11))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(10)
+                bottomMargin = dp(10)
+            }
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                    applyFilter(s?.toString().orEmpty())
+                }
+                override fun afterTextChanged(s: Editable?) {}
+            })
+        }
+        content.addView(searchInput)
+
+        progressBar = ProgressBar(this).apply {
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                topMargin = dp(24)
+            }
+        }
+        content.addView(progressBar)
+
+        emptyView = TextView(this).apply {
+            text = "پیامکی برای نمایش وجود ندارد"
+            setTextColor(textMuted)
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+            setPadding(dp(16), dp(36), dp(16), dp(16))
+        }
+        content.addView(emptyView)
+
+        adapter = object : BaseAdapter() {
+            override fun getCount(): Int = filteredMessages.size
+            override fun getItem(position: Int): Any = filteredMessages[position]
+            override fun getItemId(position: Int): Long = filteredMessages[position].id
+
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
+                val item = filteredMessages[position]
+                val checked = item.id in selectedIds
+
+                val outer = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(0, dp(4), 0, dp(4))
+                }
+                val card = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.TOP
+                    background = roundedDrawable(
+                        if (checked) surfaceElevated else surfaceCard,
+                        14f,
+                        if (checked) goldAccent else Color.parseColor("#252D3D"),
+                        1
                     )
+                    setPadding(dp(10), dp(12), dp(12), dp(12))
                 }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val chosen = messages.filter { it.id in selectedIds }
-                        showSendDialog = false
-                        scope.launch {
-                            val sentCount = sendSelectedSms(context, targetNumber.trim(), chosen)
-                            Toast.makeText(context, " پیامک ارسال شد", Toast.LENGTH_SHORT).show()
-                            selectedIds = emptySet()
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = GoldAccent, contentColor = Color.Black)
-                ) {
-                    Text("ارسال")
+
+                val cb = CheckBox(this@MainActivity).apply {
+                    isChecked = checked
+                    setOnClickListener { toggleItem(item.id) }
                 }
-            },
-            dismissButton = {
-                TextButton(onClick = { showSendDialog = false }) {
-                    Text("انصراف", color = TextMuted)
+
+                val textCol = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    setPadding(dp(6), 0, 0, 0)
                 }
+
+                val header = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+
+                header.addView(TextView(this@MainActivity).apply {
+                    text = item.address.take(1).uppercase().ifBlank { "?" }
+                    setTextColor(goldAccent)
+                    typeface = Typeface.DEFAULT_BOLD
+                    gravity = Gravity.CENTER
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    background = roundedDrawable(Color.parseColor("#2E2A16"), 14f)
+                    layoutParams = LinearLayout.LayoutParams(dp(26), dp(26))
+                })
+
+                header.addView(TextView(this@MainActivity).apply {
+                    text = item.address.ifBlank { "ناشناس" }
+                    setTextColor(textPrimary)
+                    typeface = Typeface.DEFAULT_BOLD
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        leftMargin = dp(8)
+                    }
+                })
+
+                header.addView(TextView(this@MainActivity).apply {
+                    text = dateFmt.format(Date(item.date))
+                    setTextColor(textMuted)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                })
+
+                textCol.addView(header)
+                textCol.addView(TextView(this@MainActivity).apply {
+                    text = item.body
+                    setTextColor(Color.parseColor("#D6DCE5"))
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                    maxLines = 4
+                    ellipsize = TextUtils.TruncateAt.END
+                    setPadding(0, dp(6), 0, 0)
+                })
+
+                card.addView(cb)
+                card.addView(textCol)
+                card.setOnClickListener { toggleItem(item.id) }
+                outer.addView(card)
+                return outer
             }
+        }
+
+        listView = ListView(this).apply {
+            divider = null
+            dividerHeight = 0
+            clipToPadding = false
+            setPadding(0, 0, 0, dp(14))
+            this.adapter = this@MainActivity.adapter
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+        }
+        content.addView(listView)
+        root.addView(content)
+
+        bottomBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(surfaceElevated)
+            setPadding(dp(16), dp(12), dp(16), dp(14))
+            visibility = View.GONE
+        }
+        selectedCountText = TextView(this).apply {
+            text = "0 پیامک انتخاب شده"
+            setTextColor(textPrimary)
+            typeface = Typeface.DEFAULT_BOLD
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        sendBtn = Button(this).apply {
+            text = "ارسال انتخاب‌شده‌ها"
+            isAllCaps = false
+            setTextColor(Color.parseColor("#141103"))
+            typeface = Typeface.DEFAULT_BOLD
+            background = roundedDrawable(goldAccent, 12f)
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+            setOnClickListener { showSendDialog() }
+        }
+        bottomBar.addView(selectedCountText)
+        bottomBar.addView(sendBtn)
+        root.addView(bottomBar)
+
+        setContentView(root)
+        if (hasReadSms()) loadInbox() else { updatePermissionBadge(false); requestSmsPermissions() }
+    }
+
+    private fun toggleItem(id: Long) {
+        if (id in selectedIds) selectedIds.remove(id) else selectedIds.add(id)
+        updateSelectionUi()
+        adapter.notifyDataSetChanged()
+    }
+
+    private fun updateSelectionUi() {
+        val count = selectedIds.size
+        bottomBar.visibility = if (count > 0) View.VISIBLE else View.GONE
+        selectedCountText.text = " پیامک انتخاب شده"
+        val allSelected = filteredMessages.isNotEmpty() && filteredMessages.all { it.id in selectedIds }
+        selectAllBtn.text = if (allSelected) "لغو انتخاب" else "انتخاب همه"
+    }
+
+    private fun updatePermissionBadge(granted: Boolean) {
+        badgeText.text = if (granted) "READ_SMS فعال ()" else "READ_SMS غیرفعال"
+        badgeText.setTextColor(if (granted) goldAccent else dangerColor)
+    }
+
+    private fun hasReadSms(): Boolean =
+        checkSelfPermission(Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED
+
+    private fun requestSmsPermissions() {
+        val perms = mutableListOf(
+            Manifest.permission.READ_SMS,
+            Manifest.permission.RECEIVE_SMS,
+            Manifest.permission.SEND_SMS
         )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) perms.add(Manifest.permission.POST_NOTIFICATIONS)
+        requestPermissions(perms.toTypedArray(), permRequestCode)
     }
-}
 
-@Composable
-private fun SmsRowCard(
-    item: SmsItem,
-    checked: Boolean,
-    onToggle: () -> Unit
-) {
-    val formatter = remember { SimpleDateFormat("MM/dd HH:mm", Locale.getDefault()) }
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onToggle),
-        shape = RoundedCornerShape(16.dp),
-        color = if (checked) SurfaceElevated else SurfaceCard,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (checked) GoldAccent else Color.White.copy(alpha = 0.06f)
-        )
-    ) {
-        Row(
-            modifier = Modifier.padding(12.dp),
-            verticalAlignment = Alignment.Top
-        ) {
-            Checkbox(
-                checked = checked,
-                onCheckedChange = { onToggle() },
-                colors = CheckboxDefaults.colors(
-                    checkedColor = GoldAccent,
-                    uncheckedColor = TextMuted,
-                    checkmarkColor = Color(0xFF141103)
-                )
-            )
-            Spacer(Modifier.width(8.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                        Box(
-                            modifier = Modifier
-                                .size(28.dp)
-                                .clip(CircleShape)
-                                .background(GoldSoft.copy(alpha = 0.35f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = item.address.take(1).uppercase(),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = GoldAccent,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = item.address.ifBlank { "ناشناس" },
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == permRequestCode) {
+            if (hasReadSms()) loadInbox() else {
+                updatePermissionBadge(false)
+                statusText.text = "دسترسی READ_SMS داده نشد. از آیکون تنظیمات فعال کنید."
+                emptyView.text = "برای نمایش پیامک‌ها، مجوز خواندن پیامک را فعال کنید."
+                emptyView.visibility = View.VISIBLE
+            }
+        }
+    }
+
+    private fun loadInbox() {
+        progressBar.visibility = View.VISIBLE
+        emptyView.visibility = View.GONE
+        statusText.text = "در حال خواندن پیامک‌ها..."
+
+        thread {
+            val loaded = mutableListOf<SmsItem>()
+            var errMsg: String? = null
+            try {
+                val uri = Telephony.Sms.Inbox.CONTENT_URI
+                val projection = arrayOf(Telephony.Sms._ID, Telephony.Sms.ADDRESS, Telephony.Sms.BODY, Telephony.Sms.DATE)
+                contentResolver.query(uri, projection, null, null, " DESC")?.use { c ->
+                    val idIdx = c.getColumnIndex(Telephony.Sms._ID)
+                    val addrIdx = c.getColumnIndex(Telephony.Sms.ADDRESS)
+                    val bodyIdx = c.getColumnIndex(Telephony.Sms.BODY)
+                    val dateIdx = c.getColumnIndex(Telephony.Sms.DATE)
+                    while (c.moveToNext()) {
+                        loaded.add(SmsItem(
+                            id = if (idIdx >= 0) c.getLong(idIdx) else 0L,
+                            address = if (addrIdx >= 0) c.getString(addrIdx).orEmpty() else "",
+                            body = if (bodyIdx >= 0) c.getString(bodyIdx).orEmpty() else "",
+                            date = if (dateIdx >= 0) c.getLong(dateIdx) else 0L
+                        ))
                     }
-                    Text(
-                        text = formatter.format(Date(item.date)),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = TextMuted
-                    )
                 }
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = item.body,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = TextPrimary.copy(alpha = 0.92f),
-                    maxLines = 4,
-                    overflow = TextOverflow.Ellipsis
-                )
+            } catch (e: Exception) {
+                errMsg = e.message ?: "خطای ناشناخته"
             }
-        }
-    }
-}
 
-private fun checkPermission(context: android.content.Context, perm: String): Boolean =
-    ContextCompat.checkSelfPermission(context, perm) == PackageManager.PERMISSION_GRANTED
-
-private suspend fun loadInboxMessages(resolver: ContentResolver): Pair<List<SmsItem>, String> =
-    withContext(Dispatchers.IO) {
-        val list = mutableListOf<SmsItem>()
-        try {
-            val uri = Telephony.Sms.Inbox.CONTENT_URI
-            val projection = arrayOf(
-                Telephony.Sms._ID,
-                Telephony.Sms.ADDRESS,
-                Telephony.Sms.BODY,
-                Telephony.Sms.DATE
-            )
-            resolver.query(uri, projection, null, null, " DESC")?.use { cursor ->
-                val idIdx = cursor.getColumnIndex(Telephony.Sms._ID)
-                val addrIdx = cursor.getColumnIndex(Telephony.Sms.ADDRESS)
-                val bodyIdx = cursor.getColumnIndex(Telephony.Sms.BODY)
-                val dateIdx = cursor.getColumnIndex(Telephony.Sms.DATE)
-                while (cursor.moveToNext()) {
-                    list.add(
-                        SmsItem(
-                            id = if (idIdx >= 0) cursor.getLong(idIdx) else 0L,
-                            address = if (addrIdx >= 0) cursor.getString(addrIdx).orEmpty() else "",
-                            body = if (bodyIdx >= 0) cursor.getString(bodyIdx).orEmpty() else "",
-                            date = if (dateIdx >= 0) cursor.getLong(dateIdx) else 0L
-                        )
-                    )
+            runOnUiThread {
+                progressBar.visibility = View.GONE
+                allMessages = loaded
+                updatePermissionBadge(hasReadSms())
+                if (errMsg != null) {
+                    statusText.text = "خطا: "
+                    emptyView.text = "خطا در خواندن صندوق پیامک:\n"
+                    emptyView.visibility = View.VISIBLE
+                } else {
+                    statusText.text = " پیامک بارگذاری شد"
+                    applyFilter(searchInput.text?.toString().orEmpty())
                 }
             }
-            list to " پیامک بارگذاری شد"
-        } catch (e: SecurityException) {
-            emptyList<SmsItem>() to "خطای دسترسی READ_SMS: "
-        } catch (e: Exception) {
-            emptyList<SmsItem>() to "خطا در خواندن پیامک‌ها: "
         }
     }
 
-private suspend fun sendSelectedSms(
-    context: android.content.Context,
-    destination: String,
-    items: List<SmsItem>
-): Int = withContext(Dispatchers.IO) {
-    if (destination.isBlank() || items.isEmpty()) return@withContext 0
-    val smsManager = context.getSystemService(SmsManager::class.java) ?: return@withContext 0
-    var sent = 0
-    for (msg in items) {
-        try {
-            val text = "[] ".take(1000)
-            val parts = smsManager.divideMessage(text)
-            smsManager.sendMultipartTextMessage(destination, null, parts, null, null)
-            sent++
-        } catch (_: Exception) {
+    private fun applyFilter(query: String) {
+        filteredMessages = if (query.isBlank()) allMessages else allMessages.filter {
+            it.address.contains(query, ignoreCase = true) || it.body.contains(query, ignoreCase = true)
         }
+        emptyView.visibility = if (filteredMessages.isEmpty()) View.VISIBLE else View.GONE
+        if (filteredMessages.isEmpty() && allMessages.isEmpty()) emptyView.text = "هیچ پیامکی پیدا نشد."
+        updateSelectionUi()
+        adapter.notifyDataSetChanged()
     }
-    sent
+
+    private fun showSendDialog() {
+        val input = EditText(this).apply {
+            hint = "شماره مقصد (مثلاً 0912...)"
+            setTextColor(textPrimary)
+            setHintTextColor(textMuted)
+            isSingleLine = true
+        }
+        AlertDialog.Builder(this)
+            .setTitle("ارسال  پیامک")
+            .setView(input)
+            .setPositiveButton("ارسال") { _, _ ->
+                val dest = input.text?.toString()?.trim().orEmpty()
+                if (dest.isBlank()) {
+                    Toast.makeText(this, "شماره مقصد را وارد کنید", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                val chosen = allMessages.filter { it.id in selectedIds }
+                thread {
+                    val sent = sendMessages(dest, chosen)
+                    runOnUiThread {
+                        Toast.makeText(this, " پیامک ارسال شد", Toast.LENGTH_SHORT).show()
+                        selectedIds.clear()
+                        updateSelectionUi()
+                        adapter.notifyDataSetChanged()
+                    }
+                }
+            }
+            .setNegativeButton("انصراف", null)
+            .show()
+    }
+
+    private fun sendMessages(dest: String, items: List<SmsItem>): Int {
+        val smsManager = getSystemService(SmsManager::class.java) ?: return 0
+        var count = 0
+        for (m in items) {
+            try {
+                val parts = smsManager.divideMessage("[] ".take(1000))
+                smsManager.sendMultipartTextMessage(dest, null, parts, null, null)
+                count++
+            } catch (_: Exception) {}
+        }
+        return count
+    }
+
+    private fun makeIconButton(symbol: String, color: Int, onClick: () -> Unit): TextView =
+        TextView(this).apply {
+            text = symbol
+            setTextColor(color)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+            gravity = Gravity.CENTER
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+            setOnClickListener { onClick() }
+        }
+
+    private fun roundedDrawable(fill: Int, radiusDp: Float, strokeColor: Int = Color.TRANSPARENT, strokeDp: Int = 0): GradientDrawable =
+        GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(radiusDp).toFloat()
+            setColor(fill)
+            if (strokeDp > 0) setStroke(dp(strokeDp), strokeColor)
+        }
+
+    private fun dp(v: Int): Int =
+        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
+
+    private fun dp(v: Float): Int =
+        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics).toInt()
 }
