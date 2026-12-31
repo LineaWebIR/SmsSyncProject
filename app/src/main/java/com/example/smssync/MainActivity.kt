@@ -77,7 +77,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val prefs = getSharedPreferences("sms_cfg", MODE_PRIVATE)
-        val scroll = ScrollView(this).apply { setBackgroundColor(Color.parseColor("#090B10")); fillViewport = true }
+        val scroll = ScrollView(this).apply { setBackgroundColor(Color.parseColor("#090B10")); isFillViewport = true }
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 64, 40, 56) }
         val heroRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
