@@ -1,0 +1,7 @@
+﻿release.jks
+*.keystore
+*.jks
+apk_signed/
+.gradle/
+build/
+app/build/

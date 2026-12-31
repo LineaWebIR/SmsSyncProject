@@ -9,12 +9,12 @@ import android.provider.Settings
 import android.telephony.SmsManager
 import android.widget.*
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AppCompatActivity
+import androidx.activity.ComponentActivity
 import androidx.core.content.ContextCompat
 
 data class SmsItem(val id: String, val address: String, val body: String, var checked: Boolean = false)
 
-class MainActivity : AppCompatActivity() {
+class MainActivity : ComponentActivity() {
     private val smsItems = mutableListOf<SmsItem>()
     private lateinit var phoneInput: EditText
     private lateinit var statusText: TextView
