@@ -1,4 +1,4 @@
-name: Build APK
+name: Build Signed APK
 on:
   workflow_dispatch:
   push:
@@ -24,9 +24,24 @@ jobs:
             gradle wrapper --gradle-version 8.7 --distribution-type bin
           fi
           chmod +x ./gradlew
-      - name: Clean and Assemble Debug APK
-        run: ./gradlew clean assembleDebug --stacktrace
+      - name: Build Release APK
+        run: ./gradlew assembleRelease --stacktrace
+      - name: Decode Keystore and Sign APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 -d > /tmp/release.keystore
+          BUILD_TOOLS=$(ls /usr/local/lib/android/sdk/build-tools | sort -V | tail -n 1)
+          ZIPALIGN="/usr/local/lib/android/sdk/build-tools/$BUILD_TOOLS/zipalign"
+          APKSIGNER="/usr/local/lib/android/sdk/build-tools/$BUILD_TOOLS/apksigner"
+          RAW_APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          "$ZIPALIGN" -p -f 4 "$RAW_APK" /tmp/aligned.apk
+          "$APKSIGNER" sign --ks /tmp/release.keystore --ks-key-alias "$KEY_ALIAS" --ks-pass "pass:$KEYSTORE_PASSWORD" --key-pass "pass:$KEY_PASSWORD" --out /tmp/PulseSync-signed.apk /tmp/aligned.apk
+          rm -f /tmp/release.keystore
       - uses: actions/upload-artifact@v4
         with:
-          name: sms-sync-apk
-          path: app/build/outputs/apk/debug/*.apk
+          name: pulsesync-signed-apk
+          path: /tmp/PulseSync-signed.apk
