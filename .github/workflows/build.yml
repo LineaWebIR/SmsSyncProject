@@ -3,7 +3,6 @@ on:
   workflow_dispatch:
   push:
     branches: [ main ]
-
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -25,8 +24,8 @@ jobs:
             gradle wrapper --gradle-version 8.7 --distribution-type bin
           fi
           chmod +x ./gradlew
-      - name: Assemble Debug APK
-        run: ./gradlew assembleDebug --stacktrace
+      - name: Clean and Assemble Debug APK
+        run: ./gradlew clean assembleDebug --stacktrace
       - uses: actions/upload-artifact@v4
         with:
           name: sms-sync-apk
