@@ -3,7 +3,7 @@
   <uses-permission android:name="android.permission.RECEIVE_SMS" />
   <uses-permission android:name="android.permission.SEND_SMS" />
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-  <application android:supportsRtl="true" android:label="SmsSyncPersonal">
+  <application android:theme="@style/Theme.PulseSync" android:supportsRtl="true" android:label="SmsSyncPersonal">
     <activity android:name=".MainActivity" android:exported="true">
       <intent-filter>
         <action android:name="android.intent.action.MAIN" />
