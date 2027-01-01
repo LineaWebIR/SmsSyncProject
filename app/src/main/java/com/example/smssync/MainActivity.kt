@@ -383,7 +383,7 @@ class MainActivity : Activity() {
             try {
                 val uri = if (hasReadSms()) Telephony.Sms.Inbox.CONTENT_URI else Telephony.Sms.CONTENT_URI
                 val projection = arrayOf(Telephony.Sms._ID, Telephony.Sms.ADDRESS, Telephony.Sms.BODY, Telephony.Sms.DATE)
-                contentResolver.query(uri, projection, null, null, " DESC")?.use { c ->
+                contentResolver.query(uri, projection, null, null, "date DESC")?.use { c ->
                     val idIdx = c.getColumnIndex(Telephony.Sms._ID)
                     val addrIdx = c.getColumnIndex(Telephony.Sms.ADDRESS)
                     val bodyIdx = c.getColumnIndex(Telephony.Sms.BODY)
@@ -495,4 +495,5 @@ class MainActivity : Activity() {
     private fun dp(v: Float): Int =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics).toInt()
 }
+
 
