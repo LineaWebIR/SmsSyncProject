@@ -381,10 +381,10 @@ class MainActivity : Activity() {
             val loaded = mutableListOf<SmsItem>()
             var errMsg: String? = null
             val candidateUris = listOf(
-                Uri.parse("content://sms/inbox"),
-                Uri.parse("content://sms")
+                Uri.parse("content://sms"),
+                Uri.parse("content://sms/inbox")
             )
-            val projection = arrayOf("_id", "address", "body", "date")
+            val projection: Array<String>? = null
 
             for (uri in candidateUris) {
                 try {
@@ -510,6 +510,7 @@ class MainActivity : Activity() {
     private fun dp(v: Float): Int =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics).toInt()
 }
+
 
 
 
