@@ -152,6 +152,104 @@ class MainActivity : Activity() {
         statusCard.addView(badgeText)
         statusCard.addView(selectAllBtn)
         content.addView(statusCard)
+        // تنظیمات ارسال خودکار (شماره مقصد + لیست پیام/شرط + سوییچ)
+        val prefs = getSharedPreferences("pulsesync_cache", MODE_PRIVATE)
+        val autoCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundedDrawable(surfaceCard, 14f, goldSoft, 1)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(8) }
+        }
+        val phoneRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val phoneInput = EditText(this).apply {
+            hint = "شماره مقصد (مثلاً +98912...)"
+            setText(prefs.getString("target_phone", ""))
+            setHintTextColor(textMuted)
+            setTextColor(textPrimary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            isSingleLine = true
+            background = roundedDrawable(surfaceElevated, 10f)
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val savePhoneBtn = Button(this).apply {
+            text = "ذخیره شماره"
+            isAllCaps = false
+            setTextColor(Color.parseColor("#141103"))
+            background = roundedDrawable(goldAccent, 10f)
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            lp.leftMargin = dp(8)
+            layoutParams = lp
+            setOnClickListener {
+                prefs.edit().putString("target_phone", phoneInput.text.toString().trim()).apply()
+                Toast.makeText(this@MainActivity, "شماره ذخیره شد", Toast.LENGTH_SHORT).show()
+            }
+        }
+        phoneRow.addView(phoneInput)
+        phoneRow.addView(savePhoneBtn)
+
+        val ruleRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            lp.topMargin = dp(8)
+            layoutParams = lp
+        }
+        val ruleInput = EditText(this).apply {
+            hint = "افزودن متن/فرستنده به لیست خودکار..."
+            setHintTextColor(textMuted)
+            setTextColor(textPrimary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            isSingleLine = true
+            background = roundedDrawable(surfaceElevated, 10f)
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val addRuleBtn = Button(this).apply {
+            text = "+ لیست"
+            isAllCaps = false
+            setTextColor(textPrimary)
+            background = roundedDrawable(surfaceElevated, 10f, goldSoft, 1)
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            lp.leftMargin = dp(8)
+            layoutParams = lp
+            setOnClickListener {
+                val r = ruleInput.text.toString().trim()
+                if (r.isBlank()) return@setOnClickListener
+                val rawRules = prefs.getString("match_rules_json", "[]") ?: "[]"
+                val arr = try { org.json.JSONArray(rawRules) } catch (_: Exception) { org.json.JSONArray() }
+                arr.put(r)
+                prefs.edit().putString("match_rules_json", arr.toString()).apply()
+                ruleInput.setText("")
+                Toast.makeText(this@MainActivity, "به لیست خودکار اضافه شد (${arr.length()})", Toast.LENGTH_SHORT).show()
+            }
+        }
+        ruleRow.addView(ruleInput)
+        ruleRow.addView(addRuleBtn)
+
+        val autoSwitch = Switch(this).apply {
+            text = "ارسال خودکار پیام‌های لیست"
+            isChecked = prefs.getBoolean("auto_forward_enabled", false)
+            setTextColor(goldAccent)
+            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            lp.topMargin = dp(6)
+            layoutParams = lp
+            setOnCheckedChangeListener { _, isChecked ->
+                prefs.edit().putBoolean("auto_forward_enabled", isChecked).apply()
+            }
+        }
+        autoCard.addView(phoneRow)
+        autoCard.addView(ruleRow)
+        autoCard.addView(autoSwitch)
+        content.addView(autoCard)
 
         searchInput = EditText(this).apply {
             hint = "جستجو در فرستنده یا متن پیامک..."
@@ -484,12 +582,34 @@ class MainActivity : Activity() {
     private fun sendMessages(dest: String, items: List<SmsItem>): Int {
         val smsManager = getSystemService(SmsManager::class.java) ?: return 0
         var count = 0
+        var lastError: String? = null
         for (m in items) {
             try {
-                val parts = smsManager.divideMessage("[] ".take(1000))
-                smsManager.sendMultipartTextMessage(dest, null, parts, null, null)
+                val text = "[${m.address}] ${m.body}".take(900)
+                val parts = smsManager.divideMessage(text)
+                val sentIntents = ArrayList<android.app.PendingIntent>(parts.size)
+                for (i in parts.indices) {
+                    val intent = Intent("com.example.smssync.SENT_ACTION").setPackage(packageName)
+                    intent.data = Uri.parse("sms://$dest/$i")
+                    sentIntents.add(
+                        android.app.PendingIntent.getBroadcast(
+                            this,
+                            (System.currentTimeMillis() % Int.MAX_VALUE).toInt() + i,
+                            intent,
+                            android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT
+                        )
+                    )
+                }
+                smsManager.sendMultipartTextMessage(dest, null, parts, sentIntents, null)
                 count++
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                lastError = "${e.javaClass.simpleName}: ${e.message}"
+            }
+        }
+        if (lastError != null) {
+            runOnUiThread {
+                Toast.makeText(this, "خطای ارسال: $lastError", Toast.LENGTH_LONG).show()
+            }
         }
         return count
     }
@@ -518,6 +638,7 @@ class MainActivity : Activity() {
     private fun dp(v: Float): Int =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics).toInt()
 }
+
 
 
 
