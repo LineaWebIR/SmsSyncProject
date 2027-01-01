@@ -380,37 +380,52 @@ class MainActivity : Activity() {
         thread {
             val loaded = mutableListOf<SmsItem>()
             var errMsg: String? = null
-            try {
-                val uri = if (hasReadSms()) Telephony.Sms.Inbox.CONTENT_URI else Telephony.Sms.CONTENT_URI
-                val projection = arrayOf(Telephony.Sms._ID, Telephony.Sms.ADDRESS, Telephony.Sms.BODY, Telephony.Sms.DATE)
-                contentResolver.query(uri, projection, null, null, "date DESC")?.use { c ->
-                    val idIdx = c.getColumnIndex(Telephony.Sms._ID)
-                    val addrIdx = c.getColumnIndex(Telephony.Sms.ADDRESS)
-                    val bodyIdx = c.getColumnIndex(Telephony.Sms.BODY)
-                    val dateIdx = c.getColumnIndex(Telephony.Sms.DATE)
-                    while (c.moveToNext()) {
-                        loaded.add(SmsItem(
-                            id = if (idIdx >= 0) c.getLong(idIdx) else 0L,
-                            address = if (addrIdx >= 0) c.getString(addrIdx).orEmpty() else "",
-                            body = if (bodyIdx >= 0) c.getString(bodyIdx).orEmpty() else "",
-                            date = if (dateIdx >= 0) c.getLong(dateIdx) else 0L
-                        ))
+            val candidateUris = listOf(
+                Uri.parse("content://sms/inbox"),
+                Uri.parse("content://sms")
+            )
+            val projection = arrayOf("_id", "address", "body", "date")
+
+            for (uri in candidateUris) {
+                try {
+                    val cursor = contentResolver.query(uri, projection, null, null, null)
+                    if (cursor != null) {
+                        cursor.use { c ->
+                            val idIdx = c.getColumnIndex("_id")
+                            val addrIdx = c.getColumnIndex("address")
+                            val bodyIdx = c.getColumnIndex("body")
+                            val dateIdx = c.getColumnIndex("date")
+                            while (c.moveToNext()) {
+                                loaded.add(
+                                    SmsItem(
+                                        id = if (idIdx >= 0) c.getLong(idIdx) else 0L,
+                                        address = if (addrIdx >= 0) c.getString(addrIdx).orEmpty() else "",
+                                        body = if (bodyIdx >= 0) c.getString(bodyIdx).orEmpty() else "",
+                                        date = if (dateIdx >= 0) c.getLong(dateIdx) else 0L
+                                    )
+                                )
+                            }
+                        }
+                        errMsg = null
+                        break
                     }
+                } catch (e: Exception) {
+                    errMsg = "${e.javaClass.simpleName}: ${e.message ?: "بدون پیام"}"
                 }
-            } catch (e: Exception) {
-                errMsg = "${e.javaClass.simpleName}: ${e.message ?: "بدون پیام"}"
             }
+
+            loaded.sortByDescending { it.date }
 
             runOnUiThread {
                 progressBar.visibility = View.GONE
                 allMessages = loaded
                 updatePermissionBadge(hasReadSms())
-                if (errMsg != null) {
-                    statusText.text = "خطا: "
-                    emptyView.text = "خطا در خواندن صندوق پیامک:\n"
+                if (loaded.isEmpty() && errMsg != null) {
+                    statusText.text = "خطا: $errMsg"
+                    emptyView.text = "خطا در خواندن صندوق پیامک:\n$errMsg"
                     emptyView.visibility = View.VISIBLE
                 } else {
-                    statusText.text = " پیامک بارگذاری شد"
+                    statusText.text = "${loaded.size} پیامک بارگذاری شد"
                     applyFilter(searchInput.text?.toString().orEmpty())
                 }
             }
@@ -495,5 +510,6 @@ class MainActivity : Activity() {
     private fun dp(v: Float): Int =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics).toInt()
 }
+
 
 
