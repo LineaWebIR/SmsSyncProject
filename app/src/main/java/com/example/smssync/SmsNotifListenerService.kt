@@ -4,20 +4,29 @@ import android.app.Notification
 import android.os.Bundle
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import kotlin.concurrent.thread
 
 class SmsNotifListenerService : NotificationListenerService() {
 
+    private val allowedKeywords = listOf(
+        "messaging", "mms", "sms",
+        "bmelat", "mellat", "blu", "saman", "melli", "sadad", "tejarat",
+        "saderat", "pasargad", "sepah", "wepod", "parsian", "keshavarzi",
+        "refah", "resalat", "ayandeh", "shahr", "bank", "baam", "hamrahbank"
+    )
+
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         sbn ?: return
-        val pkg = sbn.packageName ?: return
-        if (!pkg.contains("messaging", ignoreCase = true) && !pkg.contains("mms", ignoreCase = true)) return
+        val pkg = sbn.packageName?.lowercase() ?: return
+        if (pkg == packageName.lowercase()) return
+        if (allowedKeywords.none { pkg.contains(it) }) return
 
         val extras = sbn.notification?.extras ?: return
         var sender = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty().trim()
         var body = (extras.getCharSequence(Notification.EXTRA_BIG_TEXT)
             ?: extras.getCharSequence(Notification.EXTRA_TEXT))?.toString().orEmpty().trim()
 
-        // استخراج آخرین پیام از EXTRA_MESSAGES در Google Messages
+        // استخراج آخرین پیام در حالت MessagingStyle (گوگل مسیجز)
         @Suppress("DEPRECATION")
         val msgBundles = extras.getParcelableArray(Notification.EXTRA_MESSAGES)
         if (!msgBundles.isNullOrEmpty()) {
@@ -30,13 +39,30 @@ class SmsNotifListenerService : NotificationListenerService() {
             }
         }
 
+        // استخراج آخرین خط در حالت گروه‌بندی اعلان‌ها (InboxStyle)
+        val textLines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
+        if (!textLines.isNullOrEmpty()) {
+            val lastLine = textLines.lastOrNull()?.toString().orEmpty().trim()
+            if (lastLine.isNotBlank() && (body.isBlank() || body.contains("پیام جدید") || body.contains("new messages", true))) {
+                body = lastLine
+            }
+        }
+
         if (body.isBlank()) return
-        SmsForwardEngine.processIncomingSms(
-            context = applicationContext,
-            rawSender = sender.ifBlank { pkg },
-            rawBody = body,
-            timestamp = sbn.postTime,
-            source = "NOTIF"
-        )
+        val appCtx = applicationContext
+        val finalSender = sender.ifBlank { pkg }
+        val finalBody = body
+        val postTime = sbn.postTime
+        val srcTag = if (pkg.contains("messaging") || pkg.contains("mms") || pkg.contains("sms")) "NOTIF" else "BANK_APP"
+
+        thread {
+            SmsForwardEngine.processIncomingSms(
+                context = appCtx,
+                rawSender = finalSender,
+                rawBody = finalBody,
+                timestamp = postTime,
+                source = srcTag
+            )
+        }
     }
 }

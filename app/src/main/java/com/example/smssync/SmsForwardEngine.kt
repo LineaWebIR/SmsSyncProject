@@ -36,19 +36,22 @@ object SmsForwardEngine {
     const val ACTION_NEW_SMS = "com.example.smssync.NEW_SMS_CACHED"
     const val ACTION_SMS_SENT = "com.example.smssync.SENT_ACTION"
 
+    private val negativeAmountRegex = Regex("(?<!\\d)-[\\d,،]+|[\\d,،]+-(?!\\d)")
+
     val presetGroups: List<PresetGroup> by lazy {
         listOf(
             PresetGroup(
                 key = "grp_withdraw",
                 title = "برداشت و تراکنش بانکی",
-                subtitle = "برداشت، خرید، انتقال، کسر از حساب، مانده، پوز و شاپرک",
+                subtitle = "برداشت، خرید، انتقال، کسر، پرداخت، مبلغ منفی، مانده و پوز",
                 iconRes = R.drawable.ic_wallet,
                 accentHex = "#F43F5E",
                 keywords = listOf(
-                    "برداشت", "برداشتی", "کسر", "خرید", "انتقال", "کارت به کارت",
-                    "مانده", "موجودی", "تراکنش", "پوز", "شاپرک", "ساتنا", "پایا",
-                    "پل", "قسط", "قبض", "شارژ", "بدهکار", "کارت", "حساب", "ریال", "تومان",
-                    "withdraw", "debit", "purchase", "transfer"
+                    "برداشت", "برداشتی", "برداشت وجه", "کسر", "کاهش", "خرید", "پرداخت",
+                    "انتقال", "حواله", "کارت به کارت", "خروج", "مانده", "موجودی",
+                    "تراکنش", "مبلغ", "پوز", "کارتخوان", "خودپرداز", "شاپرک", "ساتنا",
+                    "پایا", "شبا", "پل", "قسط", "قبض", "شارژ", "بدهکار", "بدهی",
+                    "کارت", "حساب", "ریال", "تومان", "withdraw", "debit", "purchase", "transfer"
                 )
             ),
             PresetGroup(
@@ -104,12 +107,12 @@ object SmsForwardEngine {
         val sb = StringBuilder(input.length)
         for (ch in input) {
             when (ch) {
-                '\u064A', '\u0649' -> sb.append('\u06CC') // ي ى -> ی
-                '\u0643' -> sb.append('\u06A9')           // ك -> ک
-                '\u0629' -> sb.append('\u0647')           // ة -> ه
-                '\u0623', '\u0625', '\u0622' -> sb.append('\u0627') // أ إ آ -> ا
+                '\u064A', '\u0649' -> sb.append('\u06CC')
+                '\u0643' -> sb.append('\u06A9')
+                '\u0629' -> sb.append('\u0647')
+                '\u0623', '\u0625', '\u0622' -> sb.append('\u0627')
                 '\u200C', '\u200F', '\u200E' -> sb.append(' ')
-                '\u0640' -> {} // tatweel
+                '\u0640' -> {}
                 in '\u06F0'..'\u06F9' -> sb.append(('0'.code + (ch.code - 0x06F0)).toChar())
                 in '\u0660'..'\u0669' -> sb.append(('0'.code + (ch.code - 0x0660)).toChar())
                 else -> sb.append(ch)
@@ -121,7 +124,6 @@ object SmsForwardEngine {
     fun isGroupEnabled(context: Context, key: String): Boolean {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         if (!prefs.contains("groups_initialized")) {
-            // به‌صورت پیش‌فرض برداشت و رمز پویا روشن باشند تا بلافاصله کار کند
             prefs.edit()
                 .putBoolean("groups_initialized", true)
                 .putBoolean("grp_withdraw", true)
@@ -202,13 +204,18 @@ object SmsForwardEngine {
         return list
     }
 
+    fun logSentResult(context: Context, entry: String) {
+        appendLog(context, entry)
+        context.sendBroadcast(Intent(ACTION_NEW_SMS).setPackage(context.packageName))
+    }
+
     private fun appendLog(context: Context, entry: String) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val raw = prefs.getString("forward_log_json", "[]") ?: "[]"
         val arr = try { JSONArray(raw) } catch (_: Exception) { JSONArray() }
         arr.put(entry)
         val trimmed = JSONArray()
-        val start = if (arr.length() > 25) arr.length() - 25 else 0
+        val start = if (arr.length() > 30) arr.length() - 30 else 0
         for (i in start until arr.length()) trimmed.put(arr.get(i))
         prefs.edit().putString("forward_log_json", trimmed.toString()).apply()
     }
@@ -226,12 +233,12 @@ object SmsForwardEngine {
         if (body.isBlank()) return
 
         val normBody = normalizeFa(body)
-        // رد کردن پیام‌های سانسورشده اعلان در اندروید ۱۴/۱۵ تا نسخه واقعی از SMS_RECEIVED ذخیره شود
         if (source == "NOTIF" && (
                 normBody.contains("sensitive notification") ||
                 normBody.contains("محتوای اعلان حساس") ||
                 normBody.contains("hidden") ||
-                normBody.contains("پیام جدید")
+                normBody == "پیام جدید" ||
+                normBody.matches(Regex("^\\d+ پیام جدید$"))
             )
         ) {
             return
@@ -239,9 +246,9 @@ object SmsForwardEngine {
 
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-        // جلوگیری از تکرار بین SMS_RECEIVED و NotificationListener در بازه ۲۵ ثانیه
+        // جلوگیری از ارسال تکراری در بازه ۲۵ ثانیه
         val bucket = timestamp / 25000L
-        val sig = "${normalizeFa(sender)}|${normBody.take(120)}|$bucket"
+        val sig = "${normalizeFa(sender)}|${normBody.take(90)}|$bucket"
         val recentRaw = prefs.getString("recent_sigs_json", "[]") ?: "[]"
         val recentArr = try { JSONArray(recentRaw) } catch (_: Exception) { JSONArray() }
         for (i in 0 until recentArr.length()) {
@@ -249,7 +256,7 @@ object SmsForwardEngine {
         }
         recentArr.put(sig)
         val nextRecent = JSONArray()
-        val rStart = if (recentArr.length() > 20) recentArr.length() - 20 else 0
+        val rStart = if (recentArr.length() > 25) recentArr.length() - 25 else 0
         for (i in rStart until recentArr.length()) nextRecent.put(recentArr.get(i))
         prefs.edit().putString("recent_sigs_json", nextRecent.toString()).apply()
 
@@ -269,15 +276,20 @@ object SmsForwardEngine {
 
         context.sendBroadcast(Intent(ACTION_NEW_SMS).setPackage(context.packageName))
 
-        // بررسی ارسال خودکار
         val autoEnabled = prefs.getBoolean("auto_forward_enabled", false)
         val targetPhone = prefs.getString("target_phone", "").orEmpty().replace("\\s+".toRegex(), "")
         if (!autoEnabled || targetPhone.isBlank()) return
 
-        val matchedReason = findMatchingReason(context, sender, body) ?: return
+        val matchedReason = findMatchingReason(context, sender, body)
+        if (matchedReason == null) {
+            appendLog(context, "$sender • تطابق نداشت ($source): ${body.take(36)}")
+            context.sendBroadcast(Intent(ACTION_NEW_SMS).setPackage(context.packageName))
+            return
+        }
+
         val result = sendSms(context, targetPhone, "[$sender] $body")
-        val statusLabel = if (result.first) "ارسال شد" else "خطا: ${result.second}"
-        appendLog(context, "$sender • گروه: $matchedReason • $statusLabel ($source)")
+        val statusLabel = if (result.first) result.second else "خطا: ${result.second}"
+        appendLog(context, "$sender • $matchedReason • $statusLabel ($source)")
         context.sendBroadcast(Intent(ACTION_NEW_SMS).setPackage(context.packageName))
     }
 
@@ -287,7 +299,6 @@ object SmsForwardEngine {
         val normSender = normalizeFa(sender)
         val normCombined = normalizeFa("$sender $body")
 
-        // ۱. بررسی فرستنده‌های انتخاب‌شده از صندوق
         val chosenSenders = getSelectedSenders(context)
         for (s in chosenSenders) {
             val ns = normalizeFa(s)
@@ -296,7 +307,10 @@ object SmsForwardEngine {
             }
         }
 
-        // ۲. بررسی گروه‌های آماده انتخاب‌شده
+        if (isGroupEnabled(context, "grp_withdraw") && negativeAmountRegex.containsMatchIn(normCombined)) {
+            return "برداشت (مبلغ منفی)"
+        }
+
         for (g in presetGroups) {
             if (g.key == "grp_all") continue
             if (!isGroupEnabled(context, g.key)) continue
@@ -320,24 +334,43 @@ object SmsForwardEngine {
         return try {
             val smsManager = resolveSmsManager(context)
                 ?: return false to "سرویس پیامک در دسترس نیست"
-            val cleanText = message.take(380)
-            val parts = smsManager.divideMessage(cleanText)
-            if (parts.size <= 1) {
-                val pi = buildSentPendingIntent(context, cleanDest, 0)
-                smsManager.sendTextMessage(cleanDest, null, cleanText, pi, null)
-            } else {
-                val intents = ArrayList<PendingIntent>(parts.size)
-                for (i in parts.indices) {
-                    intents.add(buildSentPendingIntent(context, cleanDest, i))
+
+            // فشرده‌سازی خطوط خالی تا پیامک بانکی تا حد ممکن کوتاه شود
+            val compact = message
+                .replace("[\\r\\n]+".toRegex(), " ")
+                .replace("\\s+".toRegex(), " ")
+                .trim()
+                .take(260)
+
+            // ارسال با sendTextMessage به‌جای sendMultipartTextMessage برای دور زدن باگ HyperOS روی پیام‌های چندتکه
+            val chunks = splitSafeChunks(compact, 64)
+            for (i in chunks.indices) {
+                val partText = if (chunks.size == 1) chunks[i] else "${i + 1}/${chunks.size} ${chunks[i]}"
+                val label = "تکه ${i + 1}/${chunks.size}"
+                val pi = buildSentPendingIntent(context, cleanDest, i, label)
+                smsManager.sendTextMessage(cleanDest, null, partText, pi, null)
+                if (i < chunks.lastIndex) {
+                    try { Thread.sleep(1100L) } catch (_: InterruptedException) {}
                 }
-                smsManager.sendMultipartTextMessage(cleanDest, null, parts, intents, null)
             }
-            Log.d("SmsForwardEngine", "Queued SMS to $cleanDest (${parts.size} parts)")
-            true to "به صف ارسال رفت"
+            Log.d("SmsForwardEngine", "Sent ${chunks.size} single-part SMS to $cleanDest")
+            true to "ارسال شد (${chunks.size} بخش)"
         } catch (e: Exception) {
             Log.e("SmsForwardEngine", "Send failed: ${e.javaClass.simpleName}: ${e.message}")
             false to "${e.javaClass.simpleName}: ${e.message ?: "خطای نامشخص"}"
         }
+    }
+
+    private fun splitSafeChunks(text: String, maxLen: Int): List<String> {
+        if (text.length <= 68) return listOf(text)
+        val chunks = mutableListOf<String>()
+        var idx = 0
+        while (idx < text.length && chunks.size < 4) {
+            val end = (idx + maxLen).coerceAtMost(text.length)
+            chunks.add(text.substring(idx, end).trim())
+            idx = end
+        }
+        return chunks.filter { it.isNotBlank() }
     }
 
     private fun resolveSmsManager(context: Context): SmsManager? {
@@ -359,9 +392,10 @@ object SmsForwardEngine {
         }
     }
 
-    private fun buildSentPendingIntent(context: Context, dest: String, index: Int): PendingIntent {
+    private fun buildSentPendingIntent(context: Context, dest: String, index: Int, label: String): PendingIntent {
         val intent = Intent(ACTION_SMS_SENT).setPackage(context.packageName)
         intent.data = Uri.parse("sms://$dest/$index/${System.nanoTime()}")
+        intent.putExtra("label", label)
         return PendingIntent.getBroadcast(
             context,
             ((System.currentTimeMillis() + index) % Int.MAX_VALUE).toInt(),
