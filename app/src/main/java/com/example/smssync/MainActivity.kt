@@ -381,7 +381,7 @@ class MainActivity : Activity() {
             val loaded = mutableListOf<SmsItem>()
             var errMsg: String? = null
             try {
-                val uri = Telephony.Sms.Inbox.CONTENT_URI
+                val uri = if (hasReadSms()) Telephony.Sms.Inbox.CONTENT_URI else Telephony.Sms.CONTENT_URI
                 val projection = arrayOf(Telephony.Sms._ID, Telephony.Sms.ADDRESS, Telephony.Sms.BODY, Telephony.Sms.DATE)
                 contentResolver.query(uri, projection, null, null, " DESC")?.use { c ->
                     val idIdx = c.getColumnIndex(Telephony.Sms._ID)
@@ -398,7 +398,7 @@ class MainActivity : Activity() {
                     }
                 }
             } catch (e: Exception) {
-                errMsg = e.message ?: "خطای ناشناخته"
+                errMsg = "${e.javaClass.simpleName}: ${e.message ?: "بدون پیام"}"
             }
 
             runOnUiThread {
@@ -495,3 +495,4 @@ class MainActivity : Activity() {
     private fun dp(v: Float): Int =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics).toInt()
 }
+
