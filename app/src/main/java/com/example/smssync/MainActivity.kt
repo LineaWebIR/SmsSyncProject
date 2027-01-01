@@ -379,40 +379,48 @@ class MainActivity : Activity() {
 
         thread {
             val loaded = mutableListOf<SmsItem>()
-            var errMsg: String? = null
-            val candidateUris = listOf(
-                Uri.parse("content://sms"),
-                Uri.parse("content://sms/inbox")
-            )
-            val projection: Array<String>? = null
+            var providerError: String? = null
 
-            for (uri in candidateUris) {
-                try {
-                    val cursor = contentResolver.query(uri, projection, null, null, null)
-                    if (cursor != null) {
-                        cursor.use { c ->
-                            val idIdx = c.getColumnIndex("_id")
-                            val addrIdx = c.getColumnIndex("address")
-                            val bodyIdx = c.getColumnIndex("body")
-                            val dateIdx = c.getColumnIndex("date")
-                            while (c.moveToNext()) {
-                                loaded.add(
-                                    SmsItem(
-                                        id = if (idIdx >= 0) c.getLong(idIdx) else 0L,
-                                        address = if (addrIdx >= 0) c.getString(addrIdx).orEmpty() else "",
-                                        body = if (bodyIdx >= 0) c.getString(bodyIdx).orEmpty() else "",
-                                        date = if (dateIdx >= 0) c.getLong(dateIdx) else 0L
-                                    )
-                                )
-                            }
-                        }
-                        errMsg = null
-                        break
+            try {
+                val uri = android.net.Uri.parse("content://sms/inbox")
+                val projection = arrayOf("_id", "address", "body", "date")
+                contentResolver.query(uri, projection, "type=1", null, null)?.use { c ->
+                    val idIdx = c.getColumnIndex("_id")
+                    val addrIdx = c.getColumnIndex("address")
+                    val bodyIdx = c.getColumnIndex("body")
+                    val dateIdx = c.getColumnIndex("date")
+                    while (c.moveToNext()) {
+                        loaded.add(
+                            SmsItem(
+                                id = if (idIdx >= 0) c.getLong(idIdx) else 0L,
+                                address = if (addrIdx >= 0) c.getString(addrIdx).orEmpty() else "",
+                                body = if (bodyIdx >= 0) c.getString(bodyIdx).orEmpty() else "",
+                                date = if (dateIdx >= 0) c.getLong(dateIdx) else 0L
+                            )
+                        )
                     }
-                } catch (e: Exception) {
-                    errMsg = "${e.javaClass.simpleName}: ${e.message ?: "بدون پیام"}"
                 }
+            } catch (e: Exception) {
+                providerError = e.javaClass.simpleName
             }
+
+            // خواندن پیامک‌های ذخیره‌شده از NotificationListenerService (برای دور زدن باگ sms_restricted در HyperOS)
+            val prefs = getSharedPreferences("pulsesync_cache", MODE_PRIVATE)
+            val raw = prefs.getString("items_json", "[]") ?: "[]"
+            try {
+                val arr = org.json.JSONArray(raw)
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    loaded.add(
+                        SmsItem(
+                            id = o.optLong("id", i.toLong() + 900000L),
+                            address = o.optString("address", ""),
+                            body = o.optString("body", ""),
+                            date = o.optLong("date", 0L)
+                        )
+                    )
+                }
+            } catch (_: Exception) {}
 
             loaded.sortByDescending { it.date }
 
@@ -420,9 +428,9 @@ class MainActivity : Activity() {
                 progressBar.visibility = View.GONE
                 allMessages = loaded
                 updatePermissionBadge(hasReadSms())
-                if (loaded.isEmpty() && errMsg != null) {
-                    statusText.text = "خطا: $errMsg"
-                    emptyView.text = "خطا در خواندن صندوق پیامک:\n$errMsg"
+                if (loaded.isEmpty() && providerError != null) {
+                    statusText.text = "Provider مسدود است ($providerError) — 🔔 را فعال کنید"
+                    emptyView.text = "HyperOS کوئری مستقیم را با $providerError رد کرد.\nروی آیکون 🔔 بالا بزنید و دسترسی اعلان را برای SMS فعال کنید تا پیامک‌های جدید در لیست بیایند."
                     emptyView.visibility = View.VISIBLE
                 } else {
                     statusText.text = "${loaded.size} پیامک بارگذاری شد"
@@ -510,6 +518,7 @@ class MainActivity : Activity() {
     private fun dp(v: Float): Int =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics).toInt()
 }
+
 
 
 
